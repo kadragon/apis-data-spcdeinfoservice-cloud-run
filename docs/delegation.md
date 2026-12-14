@@ -74,5 +74,5 @@ Every subagent spawn must include all four fields:
 ## Applying Sub-Agent Output
 
 - **Structural fix** (typo, missing import) → apply in current cycle.
-- **Behavioral change** (new feature, changed logic) → add to `backlog.md`. Never apply directly.
+- **Behavioral change** (new feature, changed logic) → file a `task-queue` GitHub issue. Never apply directly.
 - **Contradicts design doc** → report both options to user. Do not choose.

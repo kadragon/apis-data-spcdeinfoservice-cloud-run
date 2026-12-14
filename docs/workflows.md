@@ -8,7 +8,7 @@ For non-trivial features only (new service categories, retry logic changes, auth
 
 1. Write `docs/design/{feature}.md`: what changes, why, acceptance criteria.
 2. Review with user before writing code.
-3. Add backlog items from approved spec.
+3. File `task-queue` GitHub issues from the approved spec.
 
 Skip for: adding a new `ServiceSpec` (mechanical, no planning needed).
 
@@ -38,7 +38,7 @@ Write or update `docs/`. Ground every claim in current code. Never modify produc
 
 1. Write structural test or lint rule first.
 2. Run it.
-3. If current code violates → add to `backlog.md`, don't fix here.
+3. If current code violates → file a `task-queue` GitHub issue, don't fix here.
 4. Update `docs/architecture.md`.
 
 ## `sweep` — Garbage Collection

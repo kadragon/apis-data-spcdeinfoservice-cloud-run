@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kadragon/apis-data-spcdeinfoservice-cloud-run/internal/cache"
+	"github.com/kadragon/opendata-proxy/internal/cache"
 )
 
 type mockRoundTripper struct {

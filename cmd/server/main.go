@@ -12,8 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/kadragon/apis-data-spcdeinfoservice-cloud-run/internal/proxy"
-	"github.com/kadragon/apis-data-spcdeinfoservice-cloud-run/internal/services"
+	"github.com/kadragon/opendata-proxy/internal/proxy"
+	"github.com/kadragon/opendata-proxy/internal/services"
 )
 
 func main() {

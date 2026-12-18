@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kadragon/apis-data-spcdeinfoservice-cloud-run/internal/proxy"
+	"github.com/kadragon/opendata-proxy/internal/proxy"
 )
 
 type fakeTransport func(*http.Request) (*http.Response, error)
@@ -26,7 +26,7 @@ func TestWorkerRoutes(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: http.Header{"Set-Cookie": {"a=b"}, "Access-Control-Allow-Origin": {"*"}}, Body: io.NopCloser(strings.NewReader("ok"))}, nil
 	})
 	router := newRouter("worker", "upstream", client)
-	const route = "/B551011/KorService2/areaCode2"
+	const route = "/B553457/cultureinfo/area2"
 	for _, tc := range []struct {
 		method, path, key, body string
 		status                  int
@@ -35,16 +35,17 @@ func TestWorkerRoutes(t *testing.T) {
 		{"GET", "/health", "", "", 200, ""},
 		{"OPTIONS", route, "", "", 401, ""},
 		{"GET", route, "", "", 401, ""},
-		{"GET", "/KorService2/areaCode2", "wrong", "", 401, ""},
-		{"GET", "/KorService2/areaCode2", "worker", "", 200, route},
+		{"GET", "/BidPublicInfoService/getBidPblancListInfoServc", "wrong", "", 401, ""},
+		{"GET", "/BidPublicInfoService/getBidPblancListInfoServc", "worker", "", 200, "/1230000/ad/BidPublicInfoService/getBidPblancListInfoServc"},
 		{"GET", route + "?SERVICEKEY=other", "worker", "", 200, route},
-		{"GET", "/B553457/cultureinfo/list", "worker", "", 200, "/B553457/cultureinfo/list"},
-		{"GET", "/1230000/ad/BidPublicInfoService/list", "worker", "", 200, "/1230000/ad/BidPublicInfoService/list"},
-		{"GET", "/1230000/ao/PubDataOpnStdService/list", "worker", "", 200, "/1230000/ao/PubDataOpnStdService/list"},
-		{"GET", "/B551011/KorService20/areaCode2", "worker", "", 404, ""},
+		{"GET", "/PubDataOpnStdService/getDataSetOpnStdBidPblancInfo", "worker", "", 200, "/1230000/ao/PubDataOpnStdService/getDataSetOpnStdBidPblancInfo"},
+		{"GET", "/B553457/cultureinfo/detail2", "worker", "", 200, "/B553457/cultureinfo/detail2"},
+		{"GET", "/1230000/ad/BidPublicInfoService/getBidPblancListInfoServc", "worker", "", 404, ""},
+		{"GET", "/1230000/ao/PubDataOpnStdService/getDataSetOpnStdBidPblancInfo", "worker", "", 404, ""},
+		{"GET", "/B553457/cultureinfo0/area2", "worker", "", 404, ""},
 		{"GET", "/unknown/service/list", "worker", "", 404, ""},
 		{"GET", route + "?q=" + strings.Repeat("x", 8192), "worker", "", 414, ""},
-		{"GET", "/KorService2/areaCode2", "worker", "payload", 413, ""},
+		{"GET", "/BidPublicInfoService/getBidPblancListInfoServc", "worker", "payload", 413, ""},
 	} {
 		target = ""
 		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, strings.NewReader(tc.body))
@@ -63,7 +64,7 @@ func TestTruncatedResponseAborts(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(io.MultiReader(strings.NewReader("partial"), brokenBody{}))}, nil
 	})
 	router := newRouter("worker", "upstream", client)
-	req := httptest.NewRequestWithContext(t.Context(), "GET", "/KorService2/areaCode2", nil)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "/BidPublicInfoService/getBidPblancListInfoServc", nil)
 	req.Header.Set("x-api-key", "worker")
 	defer func() {
 		err, _ := recover().(error)
@@ -93,7 +94,7 @@ func TestConcurrencyLimit(t *testing.T) {
 	})
 	router := newRouter("worker", "upstream", client)
 	call := func() int {
-		req := httptest.NewRequestWithContext(t.Context(), "GET", "/KorService2/areaCode2", nil)
+		req := httptest.NewRequestWithContext(t.Context(), "GET", "/BidPublicInfoService/getBidPblancListInfoServc", nil)
 		req.Header.Set("x-api-key", "worker")
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)

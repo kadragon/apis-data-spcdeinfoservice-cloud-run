@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/kadragon/apis-data-spcdeinfoservice-cloud-run/internal/cache"
+	"github.com/kadragon/opendata-proxy/internal/cache"
 )
 
 // StatusClientClosedRequest mirrors nginx's 499: the client went away before

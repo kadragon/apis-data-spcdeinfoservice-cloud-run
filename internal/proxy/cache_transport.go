@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/kadragon/apis-data-spcdeinfoservice-cloud-run/internal/cache"
+	"github.com/kadragon/opendata-proxy/internal/cache"
 )
 
 var _ http.RoundTripper = (*CachingRoundTripper)(nil)

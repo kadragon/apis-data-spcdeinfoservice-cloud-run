@@ -13,8 +13,6 @@ import (
 
 const catchAllAuthKey = "test-auth-key"
 
-// newCatchAllEngine mirrors main.go wiring: /health → auth → NoRoute
-// catch-all proxying to the given upstream.
 func newCatchAllEngine(upstream *httptest.Server) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()

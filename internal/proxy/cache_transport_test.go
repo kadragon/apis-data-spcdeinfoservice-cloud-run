@@ -150,3 +150,23 @@ func TestGenerateCacheKey_Sanitization(t *testing.T) {
 		t.Fatalf("expected sorted cache key to match: got %q", key2)
 	}
 }
+
+func TestLargeResponsesBypassCache(t *testing.T) {
+	mem := cache.NewInMemoryCache(0)
+	defer mem.Close()
+	tr := NewCachingRoundTripper(&mockRoundTripper{fn: func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, ContentLength: 1 << 20, Body: io.NopCloser(bytes.NewReader(make([]byte, 1<<20))), Request: req}, nil
+	}}, mem, time.Minute)
+	req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://example.com/test", nil)
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if _, ok := mem.Get(generateCacheKey(req.Method, req.URL)); ok {
+		t.Fatal("cached oversized body")
+	}
+	if n, err := io.Copy(io.Discard, resp.Body); err != nil || n != 1<<20 {
+		t.Errorf("streamed %d bytes, %v", n, err)
+	}
+}

@@ -2,15 +2,15 @@
 
 ## Adding a New Proxied API
 
-No code change needed by default — the catch-all `NoRoute` handler proxies any
-`apis.data.go.kr` path verbatim. Create a `ServiceSpec` only when a short alias
-route is wanted:
+For direct access, add a reviewed agency/service prefix with leading and trailing
+slashes to `DirectPrefixes` in `internal/services/registry.go` and cover it in
+`TestWorkerRoutes`. Keep the README in sync. For a short alias only:
 
 1. Create `internal/services/<name>.go` — one file, one var:
    ```go
-   var MyServiceSpec = services.ServiceSpec{
+   var MyServiceSpec = ServiceSpec{
        MountPath:    "/my-service",
-       BaseURL:      "https://api.data.go.kr/openapi/MyService",
+       BaseURL:      "https://apis.data.go.kr/openapi/MyService",
        AllowedPaths: []string{"/getMyData"},
    }
    ```
@@ -28,7 +28,7 @@ route is wanted:
 ## Context Usage
 
 - All outbound HTTP calls must use a context. `golangci-lint noctx` enforces this.
-- `fetchWithRetry` manages its own per-attempt timeout context (10s). Caller passes parent ctx from gin.
+- `fetchWithRetry` clones the request with the inbound context. Keep the client timeout active through body reads.
 
 ## Body Closing
 
@@ -37,8 +37,7 @@ route is wanted:
 
 ## Logging
 
-- Use gin's default logger for request/response logging.
-- `log.Printf` for startup/shutdown messages only.
+- Use structured `slog` events. Omit raw queries, headers, transport errors and panic values.
 - **Never log secret values.** `DATAGOKR_SERVICEKEY` and `AUTH_API_KEY` must not appear in any log statement.
 
 ## Test Files

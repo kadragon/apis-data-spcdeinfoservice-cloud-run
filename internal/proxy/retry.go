@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
+	"net/http/httptrace"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,23 +26,29 @@ type UpstreamError struct {
 func (e *UpstreamError) Error() string { return e.Message }
 
 // fetchWithRetry retries on network errors and 5xx responses.
-// The per-attempt header deadline is governed by the client transport's
-// ResponseHeaderTimeout; once headers arrive the body streams without
-// an additional timeout so large responses are not truncated.
 func fetchWithRetry(parent context.Context, client *http.Client, baseReq *http.Request) (*http.Response, error) {
 	var lastErr error
 
 	for attempt := 0; attempt <= MaxRetries; attempt++ {
-		req := baseReq.Clone(parent)
+		var phase atomic.Value
+		phase.Store("dial")
+		trace := &httptrace.ClientTrace{
+			TLSHandshakeStart:    func() { phase.Store("tls") },
+			GotConn:              func(httptrace.GotConnInfo) { phase.Store("headers") },
+			GotFirstResponseByte: func() { phase.Store("response") },
+		}
+		req := baseReq.Clone(httptrace.WithClientTrace(parent, trace))
+		log := slog.With("target", safeTarget(req), "attempt", attempt+1)
 
 		resp, err := client.Do(req)
 		switch {
 		case err != nil:
+			log.Warn("upstream failure", "phase", phase.Load(), "err", failureReason(err))
 			if parent.Err() != nil {
 				return nil, parent.Err()
 			}
 			isTimeout := isTimeoutErr(err)
-			msg := scrubServiceKey(err)
+			msg := failureReason(err)
 			if isTimeout {
 				msg = "Request timed out"
 			}
@@ -50,11 +57,18 @@ func fetchWithRetry(parent context.Context, client *http.Client, baseReq *http.R
 				StatusCode: timeoutStatus(isTimeout),
 				IsTimeout:  isTimeout,
 			}
+		case resp.StatusCode >= 300 && resp.StatusCode < 400:
+			log.Warn("upstream failure", "phase", "redirect", "status", resp.StatusCode)
+			_ = resp.Body.Close()
+			return nil, &UpstreamError{Message: "Unexpected redirect", StatusCode: http.StatusBadGateway}
 		case resp.StatusCode < 500:
+			if resp.StatusCode >= 400 {
+				log.Warn("upstream failure", "phase", "response", "status", resp.StatusCode)
+			}
 			return resp, nil
 		default:
-			// 5xx — drain body so the connection can be reused, then retry.
-			_, _ = io.Copy(io.Discard, resp.Body)
+			log.Warn("upstream failure", "phase", "response", "status", resp.StatusCode)
+			// Do not wait for an unbounded error body before retrying.
 			_ = resp.Body.Close()
 			lastErr = &UpstreamError{
 				Message:    fmt.Sprintf("upstream returned %d", resp.StatusCode),
@@ -75,31 +89,24 @@ func fetchWithRetry(parent context.Context, client *http.Client, baseReq *http.R
 	return nil, lastErr
 }
 
-// scrubServiceKey returns err's message with any embedded upstream URL
-// redacted so the secret serviceKey query param never reaches logs or
-// responses. *url.Error embeds the full request URL; we rewrite its URL
-// field before stringifying. Falls back to the raw message for other errors.
-func scrubServiceKey(err error) string {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		redacted := *ue
-		redacted.URL = redactURL(ue.URL)
-		return redacted.Error()
+// Never stringify arbitrary transport errors: even a nested error may
+// include the request URL, a response header, or other sensitive text.
+func failureReason(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case isTimeoutErr(err):
+		return "timeout"
+	default:
+		if cause := errors.Unwrap(err); cause != nil {
+			err = cause
+		}
+		return fmt.Sprintf("%T", err)
 	}
-	return err.Error()
 }
 
-func redactURL(raw string) string {
-	u, parseErr := url.Parse(raw)
-	if parseErr != nil {
-		return "[redacted url]"
-	}
-	q := u.Query()
-	if q.Has("serviceKey") {
-		q.Set("serviceKey", "REDACTED")
-		u.RawQuery = q.Encode()
-	}
-	return u.String()
+func safeTarget(req *http.Request) string {
+	return req.URL.Scheme + "://" + req.URL.Host + req.URL.Path
 }
 
 func isTimeoutErr(err error) bool {

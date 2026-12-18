@@ -1,0 +1,28 @@
+# Install in ~/services/opendata-proxy/ alongside src/ and the two env files.
+services:
+  opendata-proxy:
+    build: ./src
+    container_name: opendata-proxy
+    env_file: ./proxy.env
+    environment:
+      GOMEMLIMIT: 192MiB
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2
+    container_name: opendata-proxy-tunnel
+    command: tunnel --no-autoupdate run
+    env_file: ./tunnel.env
+    depends_on:
+      - opendata-proxy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    restart: unless-stopped

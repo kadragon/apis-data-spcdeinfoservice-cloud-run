@@ -4,10 +4,10 @@
 
 | Layer | Technology |
 |-------|-----------|
-| Language | Go 1.25 |
+| Language | Go 1.26 |
 | Framework | gin v1.12 |
 | Build | `go build ./...` |
-| CI/CD | Cloud Build → Artifact Registry → Cloud Run |
+| CI/CD | GitHub Actions checks, manual Compose deployment on k-server |
 | Runtime | distroless/static-debian12:nonroot |
 
 ## Source Layout
@@ -17,10 +17,10 @@ cmd/server/main.go          gin engine, env validation, route registration, grac
 internal/
   proxy/
     handler.go              NewHandler — builds gin.HandlerFunc for a proxied route; proxyTarget — shared forwarding core; NewClient() — default HTTP client constructor
-    catchall.go             NewCatchAllHandler — NoRoute fallback proxying any valid path to apis.data.go.kr
-    retry.go                fetchWithRetry — HTTP client with 3-attempt retry + backoff
+    catchall.go             NewCatchAllHandler — NoRoute fallback proxying allowed paths to apis.data.go.kr
+    retry.go                fetchWithRetry — HTTP client with one retry + backoff
     auth.go                 AuthMiddleware — x-api-key constant-time compare
-    cors.go                 CORSMiddleware — sets CORS headers on all responses, handles OPTIONS preflight
+    limits.go               RequestLimits — URI, body and concurrency limits
     useragent.go            RandomUA() — random User-Agent from curated pool
   services/
     registry.go             ServiceSpec struct, HandlerFactory type, all slice, RegisterAll()
@@ -32,7 +32,8 @@ internal/
 ### Dependency Direction
 
 ```
-cmd/server → internal/services → internal/proxy
+cmd/server → internal/services
+           → internal/proxy → internal/cache
 ```
 
 `internal/proxy` knows nothing about `internal/services`. `cmd/server` wires them.
@@ -40,32 +41,25 @@ cmd/server → internal/services → internal/proxy
 ### Boundaries
 
 - `internal/proxy/` is reusable — no service-specific logic
-- `internal/services/` is config-only — no HTTP client logic, only `ServiceSpec` declarations
-- Auth, CORS, and retry logic live exclusively in `internal/proxy/`; no duplicates elsewhere
+- `internal/services/` is config-only — no HTTP client logic, only service declarations and direct prefixes
+- Auth, request limits and retry logic live exclusively in `internal/proxy/`; no duplicates elsewhere
 - Secret values (`serviceKey`, `AUTH_API_KEY`) flow only through function parameters, never globals
 
 ## Proxy Flow
 
-```
-Request → gin router → CORSMiddleware (sets CORS headers; OPTIONS → 204 abort)
-  → AuthMiddleware (x-api-key check; 401 already has CORS from above)
-  → gin.HandlerFunc (NewHandler for alias routes; NewCatchAllHandler via NoRoute for everything else)
-    → fetchWithRetry (3 attempts, ResponseHeaderTimeout=10s per attempt, no body timeout, 1s/2s backoff on 5xx/network)
-    → inject serviceKey query param + random User-Agent
-    → stream upstream body via io.Copy
-```
-
-Unmatched paths hit `NewCatchAllHandler` (registered as gin `NoRoute`; global CORS/Auth
-middleware still apply). It forwards `GET /<≥2 URL-safe segments>` verbatim to
-`https://apis.data.go.kr`, rejecting other methods (405) and dot-segment/odd paths (404).
-Upstream responses — including 4xx and data.go.kr error payloads — pass through unchanged.
-
-## Key Abstractions
-
-1. **`ServiceSpec`** — declarative short-alias config for one upstream API: `MountPath`, `BaseURL`, `AllowedPaths`. Optional since the catch-all route covers any `apis.data.go.kr` path; add one only to expose a short alias. One new file with one `ServiceSpec`.
-2. **`HandlerFactory`** — `func(HandlerParams) gin.HandlerFunc` where `HandlerParams{BaseURL, Path, ServiceKey}` (named fields prevent silent swaps of same-typed args). Passed to `RegisterAll`; `main.go` closes over the HTTP client. Swap the factory to change handler strategy (caching, rate-limiting) without touching the registry.
-3. **`NewHandler`** — factory returning `gin.HandlerFunc`; takes `(baseURL, upstreamPath, serviceKey string, client *http.Client)`. Stateless — no shared mutable state.
-4. **`NewClient`** — constructs the default `*http.Client` with tuned transport. `main.go` calls this once and closes over it in the factory.
-5. **`fetchWithRetry`** — signature `(ctx, client, req) → (*http.Response, error)`. No `CancelFunc` returned. Timeout is `ResponseHeaderTimeout=10s` on the HTTP transport; body streaming has no deadline.
-6. **`CORSMiddleware`** — registered before `AuthMiddleware`; sets CORS headers on every response including 401 and handles `OPTIONS` preflight (204). Do not add CORS headers in handlers.
-7. **`AuthMiddleware`** — wraps the entire router group (excluding `/health` and OPTIONS preflights handled by `CORSMiddleware`).
+1. Cloudflare Tunnel forwards to the unpublished proxy port on the Compose network.
+2. Gin serves public `GET /health`. All other routes require `x-api-key`.
+   Browser CORS is disabled. The two Workers share 32 in-flight slots.
+3. `RegisterAll` binds exact alias operations. `NoRoute` permits only GETs
+   below `services.DirectPrefixes`, checking path syntax and traversal.
+4. Both routes inject the configured service key and a random User-Agent.
+   The shared HTTP client rejects redirects and bounds dial and TLS to 3s
+   each within a 10s attempt including body reads.
+5. `fetchWithRetry` retries network errors before streaming and 5xx once
+   after 1s. Caller cancellation interrupts backoff. The total upstream
+   budget is 21s. HTTP 4xx is never retried.
+6. Only Content-Type is copied. Oversized or key-reflecting 4xx payloads
+   are replaced with a generic error. Stream failures before output return
+   502 or 504. A partial response aborts the connection.
+7. Optional caching stores up to 64 entries with known body size up to
+   512 KiB each. Larger and unknown-length responses stream directly.

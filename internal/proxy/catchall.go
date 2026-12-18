@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -13,7 +14,7 @@ import (
 // characters, blocking traversal and root-level probes (e.g. /favicon.ico).
 var catchAllPathRe = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+){2,}$`)
 
-func NewCatchAllHandler(baseURL, serviceKey string, client *http.Client) gin.HandlerFunc {
+func NewCatchAllHandler(baseURL, serviceKey string, client *http.Client, prefixes []string) gin.HandlerFunc {
 	if client == nil {
 		panic("NewCatchAllHandler: client must not be nil")
 	}
@@ -30,7 +31,8 @@ func NewCatchAllHandler(baseURL, serviceKey string, client *http.Client) gin.Han
 		p := c.Request.URL.Path
 		// path.Clean equality rejects "." / ".." segments the regexp's
 		// character class would otherwise admit.
-		if !catchAllPathRe.MatchString(p) || path.Clean(p) != p {
+		allowed := slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(p, prefix) })
+		if !allowed || !catchAllPathRe.MatchString(p) || path.Clean(p) != p {
 			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{
 				"error":   "Not Found",
 				"message": "Path not allowed",
@@ -38,10 +40,6 @@ func NewCatchAllHandler(baseURL, serviceKey string, client *http.Client) gin.Han
 			return
 		}
 
-		q := c.Request.URL.Query()
-		q.Set("serviceKey", serviceKey)
-		target := baseURL + p + "?" + q.Encode()
-
-		proxyTarget(c, client, target)
+		forward(c, client, baseURL+p, serviceKey)
 	}
 }

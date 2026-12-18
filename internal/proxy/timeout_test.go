@@ -1,0 +1,94 @@
+package proxy
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+func TestClientHang(t *testing.T) {
+	t.Setenv("CACHE_ENABLED", "")
+	client := NewClient()
+	tr := client.Transport.(*http.Transport)
+	if tr.DialContext == nil || tr.TLSHandshakeTimeout <= 0 || tr.TLSHandshakeTimeout > 3*time.Second || client.Timeout <= 0 || client.Timeout*(MaxRetries+1)+time.Duration(BackoffBaseMs)*time.Millisecond >= 25*time.Second {
+		t.Fatal("dial, TLS and total retry budget must be bounded")
+	}
+	// A plain TCP peer reads the ClientHello but never completes TLS.
+	peer := httptest.NewUnstartedServer(nil)
+	defer peer.Listener.Close()
+	go func() {
+		for {
+			conn, err := peer.Listener.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.Copy(io.Discard, conn)
+			_ = conn.Close()
+		}
+	}()
+	tr.TLSHandshakeTimeout = 75 * time.Millisecond
+	old := BackoffBaseMs
+	BackoffBaseMs = 1
+	defer func() { BackoffBaseMs = old }()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", "https://"+peer.Listener.Addr().String()+"/test?serviceKey=SECRET&other=PRIVATE", nil)
+	_, err := fetchWithRetry(ctx, client, req)
+	var ue *UpstreamError
+	if !errors.As(err, &ue) || ue.StatusCode != 504 {
+		t.Fatalf("expected bounded TLS timeout, got %v", err)
+	}
+	logs := buf.String()
+	if strings.Count(logs, "level=WARN") != 2 || !strings.Contains(logs, "phase=tls") || strings.Contains(logs, "SECRET") || strings.Contains(logs, "PRIVATE") {
+		t.Fatalf("unexpected logs %q", logs)
+	}
+}
+
+func TestBodyHang(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+	client := NewClient()
+	client.Timeout = 150 * time.Millisecond
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/test", nil)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = r
+	NewHandler(upstream.URL, "/test", "secret", client)(c)
+	c.Writer.WriteHeaderNow()
+	if rec.Code != 504 {
+		t.Fatalf("expected 504, got %d", rec.Code)
+	}
+}
+
+func TestRedirectBlocked(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/test" {
+			t.Error("followed redirect")
+		}
+		http.Redirect(w, r, "/other", http.StatusFound)
+	}))
+	defer upstream.Close()
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequestWithContext(t.Context(), "GET", "/test", nil)
+	NewHandler(upstream.URL, "/test", "secret", NewClient())(c)
+	if rec.Code != 502 || rec.Header().Get("Location") != "" {
+		t.Fatalf("redirect returned %d", rec.Code)
+	}
+}

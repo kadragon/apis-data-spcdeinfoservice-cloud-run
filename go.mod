@@ -1,4 +1,4 @@
-module github.com/kadragon/apis-data-spcdeinfoservice-cloud-run
+module github.com/kadragon/opendata-proxy
 
 go 1.26.0
 

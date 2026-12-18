@@ -26,12 +26,8 @@ func TestAllowedPathCounts(t *testing.T) {
 		spec  ServiceSpec
 		count int
 	}{
-		{"SpcdeInfo", SpcdeInfoSpec, 3},
-		{"GetSecuritiesProductInfo", GetSecuritiesProductInfoSpec, 3},
-		{"BidPublicInfo", BidPublicInfoSpec, 25},
-		{"KorService", KorServiceSpec, 15},
-		{"PubDataOpnStd", PubDataOpnStdSpec, 3},
-		{"SjFestival", SjFestivalSpec, 1},
+		{"BidPublicInfo", BidPublicInfoSpec, 1},
+		{"PubDataOpnStd", PubDataOpnStdSpec, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -44,7 +40,7 @@ func TestAllowedPathCounts(t *testing.T) {
 
 func TestUnknownPathReturns404(t *testing.T) {
 	r := newTestEngine("key")
-	req := httptest.NewRequestWithContext(context.Background(), "GET", "/SpcdeInfoService/nonexistent", nil)
+	req := httptest.NewRequestWithContext(context.Background(), "GET", "/BidPublicInfoService/nonexistent", nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	// gin returns 404 for unregistered routes

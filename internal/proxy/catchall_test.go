@@ -21,7 +21,7 @@ func newCatchAllEngine(upstream *httptest.Server) *gin.Engine {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 	r.Use(AuthMiddleware(catchAllAuthKey))
-	r.NoRoute(NewCatchAllHandler(upstream.URL, "test-svc-key", handlerTestClient, []string{"/B551011/KorService2/"}))
+	r.NoRoute(NewCatchAllHandler(upstream.URL, "test-svc-key", handlerTestClient, []string{"/B553457/cultureinfo/"}))
 	return r
 }
 
@@ -43,12 +43,12 @@ func TestCatchAll_ProxiesAllowedPathAndInjectsServiceKey(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/areaCode2?pageNo=1"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B553457/cultureinfo/area2?pageNo=1"))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", rec.Code)
 	}
-	if !strings.HasPrefix(gotURL, "/B551011/KorService2/areaCode2?") {
+	if !strings.HasPrefix(gotURL, "/B553457/cultureinfo/area2?") {
 		t.Fatalf("upstream URL missing original path: %s", gotURL)
 	}
 	if !strings.Contains(gotURL, "serviceKey=test-svc-key") {
@@ -72,7 +72,7 @@ func TestCatchAll_RequiresAuth(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(context.Background(), "GET", "/B551011/KorService2/getThing", nil)
+	req := httptest.NewRequestWithContext(context.Background(), "GET", "/B553457/cultureinfo/getThing", nil)
 	r.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusUnauthorized {
@@ -95,7 +95,7 @@ func TestCatchAll_Upstream4xxPassesThrough(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/getThing"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B553457/cultureinfo/getThing"))
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("want upstream 404 passed through, got %d", rec.Code)
@@ -118,7 +118,7 @@ func TestCatchAll_RejectsPathTraversal(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/../secret"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B553457/cultureinfo/../secret"))
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("want 404 for traversal path, got %d", rec.Code)
@@ -160,7 +160,7 @@ func TestCatchAll_RejectsEncodedSpecialChars(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/Some%20Service/op"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B553457/cultureinfo/Some%20Service/op"))
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("want 404 for encoded special char path, got %d", rec.Code)
@@ -180,7 +180,7 @@ func TestCatchAll_NonGETMethodNotAllowed(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("POST", "/B551011/KorService2/getThing"))
+	r.ServeHTTP(rec, catchAllRequest("POST", "/B553457/cultureinfo/getThing"))
 
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("want 405 for POST, got %d", rec.Code)
@@ -218,7 +218,7 @@ func TestCatchAll_OverwritesCallerServiceKey(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/getThing?serviceKey=ATTACKER"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B553457/cultureinfo/getThing?serviceKey=ATTACKER"))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", rec.Code)
@@ -248,7 +248,7 @@ func TestCatchAll_Upstream5xxRetriesThen502(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/getThing"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B553457/cultureinfo/getThing"))
 
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("want 502 after all retries, got %d", rec.Code)
@@ -271,7 +271,7 @@ func TestCatchAll_OmitsCORSHeaderOnSuccess(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/getThing"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B553457/cultureinfo/getThing"))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", rec.Code)

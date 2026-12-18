@@ -1,6 +1,6 @@
-# apis-data-spcdeinfoservice Agent Rules
+# opendata-proxy Agent Rules
 
-Go + gin API proxy forwarding requests to Korean public data APIs (data.go.kr), deployed on k-server behind Cloudflare Tunnel.
+Go + Gin proxy for Korean cultural events and public procurement APIs (data.go.kr), deployed on k-server behind Cloudflare Tunnel.
 
 ## Docs Index (read on demand)
 

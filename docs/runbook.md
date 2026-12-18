@@ -12,8 +12,8 @@
 ### Setup
 
 ```bash
-git clone https://github.com/kadragon/apis-data-spcdeinfoservice-cloud-run
-cd apis-data-spcdeinfoservice-cloud-run
+git clone https://github.com/kadragon/opendata-proxy
+cd opendata-proxy
 lefthook install                # install pre-commit hooks
 
 # set required env vars
@@ -27,7 +27,7 @@ go run ./cmd/server             # starts on :3000
 
 ```bash
 curl http://localhost:3000/health          # expect: 200 OK
-curl -H "x-api-key: $AUTH_API_KEY" http://localhost:3000/SpcdeInfoService/getAnniversaryInfo
+curl -H "x-api-key: $AUTH_API_KEY" http://localhost:3000/BidPublicInfoService/getBidPblancListInfoServc
 ```
 
 ## Build
@@ -84,7 +84,7 @@ Skip this step on an existing installation to preserve its credentials.
 ```bash
 mkdir -p ~/services/opendata-proxy
 cd ~/services/opendata-proxy
-git clone https://github.com/kadragon/apis-data-spcdeinfoservice-cloud-run.git src
+git clone https://github.com/kadragon/opendata-proxy.git src
 cp src/docker-compose.yaml .
 install -m 600 src/proxy.env.example proxy.env
 install -m 600 src/tunnel.env.example tunnel.env

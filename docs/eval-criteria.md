@@ -32,7 +32,7 @@ No secrets in logs, responses, or source. Auth enforced on all non-health routes
 ```bash
 grep -rE '"[a-zA-Z0-9+/=_\-]{32,}"' internal/ cmd/ --include="*.go"
 ```
-Also verify auth manually: `curl localhost:3000/SpcdeInfoService/getAnniversaryInfo` (no key) → expect 401.
+Also verify auth manually: `curl localhost:3000/BidPublicInfoService/getBidPblancListInfoServc` (no key) → expect 401.
 
 ### 3. Convention Compliance (20%)
 

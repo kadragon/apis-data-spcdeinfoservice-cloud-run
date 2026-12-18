@@ -30,6 +30,14 @@ var all = []ServiceSpec{
 	SpcdeInfoSpec,
 }
 
+// DirectPrefixes lists services whose operations are used without a short alias.
+var DirectPrefixes = []string{
+	"/B553457/cultureinfo/",
+	"/B551011/KorService2/",
+	"/1230000/ao/PubDataOpnStdService/",
+	"/1230000/ad/BidPublicInfoService/",
+}
+
 func RegisterAll(r *gin.Engine, serviceKey string, factory HandlerFactory) {
 	for _, s := range all {
 		grp := r.Group(s.MountPath)

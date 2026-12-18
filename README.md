@@ -1,16 +1,23 @@
 # apis-data-spcdeinfoservice
 
-API proxy server that forwards requests to Korean public data APIs ([data.go.kr](https://data.go.kr)), injecting service keys and handling CORS. Deployed to Google Cloud Run via Cloud Build.
+Server-to-server proxy for Korean public data APIs ([data.go.kr](https://data.go.kr)).
+It authenticates callers with `x-api-key` and injects the upstream service key.
+Production runs on k-server behind a Cloudflare Tunnel at
+`https://opendata-proxy.kadragon.work`. See the [runbook](docs/runbook.md).
 
 ## Proxy Routes
 
-**Catch-all:** any unmatched `GET /<agency>/<service...>/<operation>` path is forwarded
-verbatim to `https://apis.data.go.kr/<same path>` with the service key injected. APIs not
-registered to the key return data.go.kr's own error payload unchanged. Example:
+Use a bodyless GET with a request URI of at most 8 KiB. Browser CORS is disabled.
+Direct paths on `https://apis.data.go.kr` are limited to operations under these services:
+
+- `/B553457/cultureinfo/`
+- `/B551011/KorService2/`
+- `/1230000/ao/PubDataOpnStdService/`
+- `/1230000/ad/BidPublicInfoService/`
 
 ```bash
 curl -H "x-api-key: YOUR_API_KEY" \
-  "http://localhost:3000/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?pageNo=1"
+  "http://localhost:3000/B551011/KorService2/areaCode2?MobileOS=ETC&MobileApp=Example"
 ```
 
 **Short aliases** (kept for backward compatibility):
@@ -55,16 +62,4 @@ curl -H "x-api-key: YOUR_API_KEY" \
 
 ## Adding a New Proxied API
 
-No code change needed — the catch-all route proxies any `apis.data.go.kr` path.
-To add a short alias instead:
-
-1. Create `internal/services/<name>.go` with a `var <Name>Spec = ServiceSpec{...}`.
-2. Add the spec to the `all` slice in `internal/services/registry.go`.
-
-## Deployment
-
-Cloud Build (`cloudbuild.yaml`) → Artifact Registry → Cloud Run `asia-northeast3` (project `workflow-knue`).
-Secrets managed via Google Secret Manager.
-
-> **Debug image:** distroless has no shell. Swap `gcr.io/distroless/static-debian12:nonroot`
-> to `:debug-nonroot` for BusyBox-based debugging.
+See [conventions](docs/conventions.md) for the direct-path allowlist and alias registration.

@@ -60,6 +60,10 @@ func (c *InMemoryCache) Set(key string, val interface{}, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	// Bound retained responses even when every request has a unique query.
+	if _, exists := c.items[key]; !exists && len(c.items) >= 64 {
+		return
+	}
 	c.items[key] = cacheItem{
 		value:      val,
 		expiration: exp,

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -18,21 +17,7 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
-			if a.Key == slog.LevelKey {
-				a.Key = "severity"
-				// GCP Cloud Logging expects "WARNING"; slog emits "WARN".
-				sev := strings.ToUpper(a.Value.String())
-				if sev == "WARN" {
-					sev = "WARNING"
-				}
-				a.Value = slog.StringValue(sev)
-			}
-			return a
-		},
-	}))
-	slog.SetDefault(logger)
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
 	authKey := mustEnv("AUTH_API_KEY")
 	serviceKey := mustEnv("DATAGOKR_SERVICEKEY")
@@ -43,26 +28,13 @@ func main() {
 	}
 
 	gin.SetMode(gin.ReleaseMode)
-	r := gin.New()
-	r.Use(gin.Recovery())
-	r.Use(proxy.CORSMiddleware())
-
-	r.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
-	})
-
-	r.Use(proxy.AuthMiddleware(authKey))
-
-	client := proxy.NewClient()
-	services.RegisterAll(r, serviceKey, func(p services.HandlerParams) gin.HandlerFunc {
-		return proxy.NewHandler(p.BaseURL, p.Path, p.ServiceKey, client)
-	})
-
-	r.NoRoute(proxy.NewCatchAllHandler("https://apis.data.go.kr", serviceKey, client))
-
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           r,
+		Handler:           newRouter(authKey, serviceKey, proxy.NewClient()),
+		MaxHeaderBytes:    32 << 10,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      23 * time.Second,
+		IdleTimeout:       60 * time.Second,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -105,4 +77,40 @@ func mustEnv(k string) string {
 		os.Exit(1)
 	}
 	return v
+}
+
+func newRouter(authKey, serviceKey string, client *http.Client) *gin.Engine {
+	r := gin.New()
+	r.RedirectTrailingSlash = false
+	r.Use(recoverRequest)
+
+	r.GET("/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+
+	r.Use(proxy.AuthMiddleware(authKey), proxy.RequestLimits())
+
+	services.RegisterAll(r, serviceKey, func(p services.HandlerParams) gin.HandlerFunc {
+		return proxy.NewHandler(p.BaseURL, p.Path, p.ServiceKey, client)
+	})
+
+	r.NoRoute(proxy.NewCatchAllHandler("https://apis.data.go.kr", serviceKey, client, services.DirectPrefixes))
+
+	return r
+}
+
+// Gin recovery swallows http.ErrAbortHandler and can dump request headers.
+// Let net/http terminate partial streams and keep credentials out of logs.
+func recoverRequest(c *gin.Context) {
+	defer func() {
+		if v := recover(); v != nil {
+			err, _ := v.(error)
+			if errors.Is(err, http.ErrAbortHandler) || c.Writer.Written() {
+				panic(http.ErrAbortHandler)
+			}
+			slog.Error("request panic")
+			c.AbortWithStatus(http.StatusInternalServerError)
+		}
+	}()
+	c.Next()
 }

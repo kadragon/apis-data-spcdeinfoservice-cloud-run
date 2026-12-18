@@ -4,6 +4,8 @@
 # Environment
 .env
 .env.*
+proxy.env
+tunnel.env
 
 # OS / editor
 .DS_Store

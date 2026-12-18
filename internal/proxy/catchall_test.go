@@ -13,17 +13,17 @@ import (
 
 const catchAllAuthKey = "test-auth-key"
 
-// newCatchAllEngine mirrors main.go wiring: CORS → /health → auth → NoRoute
+// newCatchAllEngine mirrors main.go wiring: /health → auth → NoRoute
 // catch-all proxying to the given upstream.
 func newCatchAllEngine(upstream *httptest.Server) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	r.Use(CORSMiddleware())
+
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 	r.Use(AuthMiddleware(catchAllAuthKey))
-	r.NoRoute(NewCatchAllHandler(upstream.URL, "test-svc-key", handlerTestClient))
+	r.NoRoute(NewCatchAllHandler(upstream.URL, "test-svc-key", handlerTestClient, []string{"/B551011/KorService2/"}))
 	return r
 }
 
@@ -33,7 +33,7 @@ func catchAllRequest(method, target string) *http.Request {
 	return req
 }
 
-func TestCatchAll_ProxiesArbitraryPathAndInjectsServiceKey(t *testing.T) {
+func TestCatchAll_ProxiesAllowedPathAndInjectsServiceKey(t *testing.T) {
 	var gotURL string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotURL = r.URL.String()
@@ -45,12 +45,12 @@ func TestCatchAll_ProxiesArbitraryPathAndInjectsServiceKey(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?pageNo=1"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/areaCode2?pageNo=1"))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", rec.Code)
 	}
-	if !strings.HasPrefix(gotURL, "/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?") {
+	if !strings.HasPrefix(gotURL, "/B551011/KorService2/areaCode2?") {
 		t.Fatalf("upstream URL missing original path: %s", gotURL)
 	}
 	if !strings.Contains(gotURL, "serviceKey=test-svc-key") {
@@ -74,7 +74,7 @@ func TestCatchAll_RequiresAuth(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(context.Background(), "GET", "/1360000/SomeService/getThing", nil)
+	req := httptest.NewRequestWithContext(context.Background(), "GET", "/B551011/KorService2/getThing", nil)
 	r.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusUnauthorized {
@@ -97,7 +97,7 @@ func TestCatchAll_Upstream4xxPassesThrough(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/9999999/UnknownService/getThing"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/getThing"))
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("want upstream 404 passed through, got %d", rec.Code)
@@ -120,7 +120,7 @@ func TestCatchAll_RejectsPathTraversal(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/1360000/../secret"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/../secret"))
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("want 404 for traversal path, got %d", rec.Code)
@@ -162,7 +162,7 @@ func TestCatchAll_RejectsEncodedSpecialChars(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/1360000/Some%20Service/op"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/Some%20Service/op"))
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("want 404 for encoded special char path, got %d", rec.Code)
@@ -182,7 +182,7 @@ func TestCatchAll_NonGETMethodNotAllowed(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("POST", "/1360000/SomeService/getThing"))
+	r.ServeHTTP(rec, catchAllRequest("POST", "/B551011/KorService2/getThing"))
 
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("want 405 for POST, got %d", rec.Code)
@@ -220,7 +220,7 @@ func TestCatchAll_OverwritesCallerServiceKey(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/1360000/SomeService/getThing?serviceKey=ATTACKER"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/getThing?serviceKey=ATTACKER"))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", rec.Code)
@@ -250,7 +250,7 @@ func TestCatchAll_Upstream5xxRetriesThen502(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/1360000/SomeService/getThing"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/getThing"))
 
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("want 502 after all retries, got %d", rec.Code)
@@ -258,12 +258,12 @@ func TestCatchAll_Upstream5xxRetriesThen502(t *testing.T) {
 	if calls.Load() != int32(MaxRetries+1) {
 		t.Fatalf("want %d upstream calls (1 + %d retries), got %d", MaxRetries+1, MaxRetries, calls.Load())
 	}
-	if rec.Header().Get("Access-Control-Allow-Origin") != "*" {
-		t.Fatal("missing CORS header on 502 response")
+	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("unexpected CORS header on 502 response")
 	}
 }
 
-func TestCatchAll_SetsCORSHeaderOnSuccess(t *testing.T) {
+func TestCatchAll_OmitsCORSHeaderOnSuccess(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
 		w.WriteHeader(http.StatusOK)
@@ -273,12 +273,12 @@ func TestCatchAll_SetsCORSHeaderOnSuccess(t *testing.T) {
 
 	r := newCatchAllEngine(upstream)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, catchAllRequest("GET", "/1360000/SomeService/getThing"))
+	r.ServeHTTP(rec, catchAllRequest("GET", "/B551011/KorService2/getThing"))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d", rec.Code)
 	}
-	if rec.Header().Get("Access-Control-Allow-Origin") != "*" {
-		t.Fatalf("want Access-Control-Allow-Origin: *, got %q", rec.Header().Get("Access-Control-Allow-Origin"))
+	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("want no Access-Control-Allow-Origin, got %q", rec.Header().Get("Access-Control-Allow-Origin"))
 	}
 }

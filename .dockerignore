@@ -6,5 +6,7 @@
 *.tmp
 .env
 .env.*
+proxy.env
+tunnel.env
 /server
 *_test.go

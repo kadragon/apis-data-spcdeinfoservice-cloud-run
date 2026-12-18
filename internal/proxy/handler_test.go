@@ -20,7 +20,7 @@ var handlerTestClient = NewClient()
 func newHandlerEngine(upstream *httptest.Server) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	r.Use(CORSMiddleware())
+
 	r.GET("/svc/getThing", NewHandler(upstream.URL, "/getThing", "test-svc-key", handlerTestClient))
 	return r
 }
@@ -52,8 +52,8 @@ func TestHandler_ProxiesAndInjectsServiceKey(t *testing.T) {
 	if rec.Header().Get("Content-Type") != "application/xml" {
 		t.Fatalf("wrong Content-Type: %s", rec.Header().Get("Content-Type"))
 	}
-	if rec.Header().Get("Access-Control-Allow-Origin") != "*" {
-		t.Fatal("missing CORS header")
+	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("unexpected CORS header")
 	}
 	if rec.Body.String() != "<ok/>" {
 		t.Fatalf("wrong body: %s", rec.Body.String())
@@ -119,8 +119,8 @@ func TestHandler_5xxRetryExhaustion(t *testing.T) {
 	if calls.Load() != 2 {
 		t.Fatalf("want 2 upstream calls, got %d", calls.Load())
 	}
-	if rec.Header().Get("Access-Control-Allow-Origin") != "*" {
-		t.Fatal("missing CORS on error response")
+	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("unexpected CORS on error response")
 	}
 }
 
@@ -274,5 +274,18 @@ func TestHandler_UserAgentSet(t *testing.T) {
 
 	if gotUA == "" {
 		t.Fatal("User-Agent not set on upstream request")
+	}
+}
+
+func TestHandler_ReflectedKey(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(r.URL.String()))
+	}))
+	defer s.Close()
+	rec := httptest.NewRecorder()
+	newHandlerEngine(s).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", "/svc/getThing", nil))
+	if rec.Code != 400 || strings.Contains(rec.Body.String(), "test-svc-key") {
+		t.Fatal("failed to sanitize upstream error")
 	}
 }

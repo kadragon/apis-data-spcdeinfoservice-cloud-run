@@ -1,0 +1,127 @@
+package main
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/kadragon/apis-data-spcdeinfoservice-cloud-run/internal/proxy"
+)
+
+type fakeTransport func(*http.Request) (*http.Response, error)
+
+func (f fakeTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestWorkerRoutes(t *testing.T) {
+	var target string
+	client := proxy.NewClient()
+	client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		target = r.URL.Path
+		if r.URL.Host != "apis.data.go.kr" || r.Header.Get("x-api-key") != "" || r.URL.RawQuery != "serviceKey=upstream" {
+			t.Error("unexpected upstream request")
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Set-Cookie": {"a=b"}, "Access-Control-Allow-Origin": {"*"}}, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+	})
+	router := newRouter("worker", "upstream", client)
+	const route = "/B551011/KorService2/areaCode2"
+	for _, tc := range []struct {
+		method, path, key, body string
+		status                  int
+		want                    string
+	}{
+		{"GET", "/health", "", "", 200, ""},
+		{"OPTIONS", route, "", "", 401, ""},
+		{"GET", route, "", "", 401, ""},
+		{"GET", "/KorService2/areaCode2", "wrong", "", 401, ""},
+		{"GET", "/KorService2/areaCode2", "worker", "", 200, route},
+		{"GET", route + "?SERVICEKEY=other", "worker", "", 200, route},
+		{"GET", "/B553457/cultureinfo/list", "worker", "", 200, "/B553457/cultureinfo/list"},
+		{"GET", "/1230000/ad/BidPublicInfoService/list", "worker", "", 200, "/1230000/ad/BidPublicInfoService/list"},
+		{"GET", "/1230000/ao/PubDataOpnStdService/list", "worker", "", 200, "/1230000/ao/PubDataOpnStdService/list"},
+		{"GET", "/B551011/KorService20/areaCode2", "worker", "", 404, ""},
+		{"GET", "/unknown/service/list", "worker", "", 404, ""},
+		{"GET", route + "?q=" + strings.Repeat("x", 8192), "worker", "", 414, ""},
+		{"GET", "/KorService2/areaCode2", "worker", "payload", 413, ""},
+	} {
+		target = ""
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("x-api-key", tc.key)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != tc.status || target != tc.want || rec.Header().Get("Access-Control-Allow-Origin") != "" || rec.Header().Get("Set-Cookie") != "" {
+			t.Errorf("%.70s: status %d target %q headers %v", tc.path, rec.Code, target, rec.Header())
+		}
+	}
+}
+
+func TestTruncatedResponseAborts(t *testing.T) {
+	client := proxy.NewClient()
+	client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(io.MultiReader(strings.NewReader("partial"), brokenBody{}))}, nil
+	})
+	router := newRouter("worker", "upstream", client)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "/KorService2/areaCode2", nil)
+	req.Header.Set("x-api-key", "worker")
+	defer func() {
+		err, _ := recover().(error)
+		if !errors.Is(err, http.ErrAbortHandler) {
+			t.Error("partial response must abort the HTTP stream")
+		}
+	}()
+	router.ServeHTTP(httptest.NewRecorder(), req)
+}
+
+type brokenBody struct{}
+
+func (brokenBody) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestConcurrencyLimit(t *testing.T) {
+	started := make(chan struct{}, 33)
+	release := make(chan struct{})
+	client := proxy.NewClient()
+	client.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+	})
+	router := newRouter("worker", "upstream", client)
+	call := func() int {
+		req := httptest.NewRequestWithContext(t.Context(), "GET", "/KorService2/areaCode2", nil)
+		req.Header.Set("x-api-key", "worker")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	done := make(chan int, 32)
+	for range 32 {
+		go func() { done <- call() }()
+	}
+	for range 32 {
+		select {
+		case <-started:
+		case code := <-done:
+			close(release)
+			t.Fatalf("early response %d", code)
+		}
+	}
+	code := call()
+	close(release)
+	if code != 429 {
+		t.Errorf("got %d at capacity", code)
+	}
+	for range 32 {
+		if <-done != 200 {
+			t.Error("expected normal completion")
+		}
+	}
+	if call() != 200 {
+		t.Error("slot was not released")
+	}
+}

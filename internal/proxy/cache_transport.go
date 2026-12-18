@@ -65,7 +65,8 @@ func (c *CachingRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 	}
 
 	// Only cache HTTP 200 OK responses
-	if resp.StatusCode == http.StatusOK {
+	// Stream large and unknown-length bodies without buffering them.
+	if resp.StatusCode == http.StatusOK && resp.ContentLength >= 0 && resp.ContentLength <= 512<<10 {
 		bodyBytes, err := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if err != nil {
@@ -74,15 +75,13 @@ func (c *CachingRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 
 		cached := &cachedResponse{
 			StatusCode: resp.StatusCode,
-			Header:     cloneHeader(resp.Header),
+			Header:     http.Header{"Content-Type": {resp.Header.Get("Content-Type")}},
 			Body:       bodyBytes,
 		}
 		c.cache.Set(key, cached, c.ttl)
 		// Note: data.go.kr may return HTTP 200 with an error body (e.g. resultCode != "00").
 		// This proxy does not inspect response bodies, so such errors are cached for the full TTL.
-		// Emitted at Info so the default JSON handler keeps it; runbook directs
-		// operators to monitor cache-store log lines for cached error bodies.
-		slog.Info("cache stored", "key", key, "ttl", c.ttl.String())
+		slog.Info("cache candidate", "target", safeTarget(req), "ttl", c.ttl.String())
 
 		resp.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 	}

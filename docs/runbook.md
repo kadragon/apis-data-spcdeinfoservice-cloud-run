@@ -104,10 +104,57 @@ can remain cached for that interval. Only responses with a known length up to
 512 KiB are eligible. The in-memory cache stops accepting new keys at 64 entries
 until space becomes available.
 
+### Automatic deployment on k-server
+
+The user timer polls at minutes 00, 15, 30 and 45, catching up after downtime.
+It uses the existing GitHub CLI login, Python 3, Git, curl and Docker Compose.
+Check that `loginctl show-user "$USER" -p Linger` reports `yes` so the user
+manager stays up after logout. Test changes with
+`python3 -B -m unittest discover -s deploy` from the repository root.
+
+Install from a reviewed release. Repeat the copy and reload steps after changes
+to the deployment files. Installed copies stay separate from the checkout.
+
+```bash
+cd ~/services/opendata-proxy
+gh auth status >/dev/null 2>&1 && echo "gh ready"
+mkdir -p ~/.config/systemd/user
+install -m 644 src/deploy/auto_deploy.py .
+install -m 644 src/deploy/opendata-proxy-deploy.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now opendata-proxy-deploy.timer
+systemctl --user start opendata-proxy-deploy.service
+systemctl --user list-timers opendata-proxy-deploy.timer
+journalctl --user -u opendata-proxy-deploy.service -n 30 --no-pager
+```
+
+Each run locks `.deploy.lock` and fetches `origin/main`. An unchanged checkout
+logs `no change`. A new SHA needs a successful main push CI workflow, the
+`ci` job, all reported checks and any commit statuses to pass. API errors
+block deployment. The script pulls only that fetched SHA, rebuilds and
+checks the proxy's Docker network address and the public tunnel for HTTP 200
+and `{"status":"ok"}`. A build or health failure triggers a detached checkout
+of the previous SHA, a rebuild and the same health checks.
+
+Disable before manual changes, including Compose updates and rollback.
+Wait for any running service to finish before touching the checkout.
+
+```bash
+systemctl --user disable --now opendata-proxy-deploy.timer
+systemctl --user status opendata-proxy-deploy.service
+```
+
+If `.deploy-pending` exists, it records the previous SHA. Inspect the journal
+and checkout, recover using the rollback steps below, and remove the marker
+only after verifying the running version and both health endpoints. A detached
+checkout blocks deployment until manual recovery. To resume after a fix,
+verify the new main SHA and checks, perform a manual redeploy, then enable
+the timer again. For a Compose change, review the manifest as described below.
+
 ### Redeploy after merge
 
 Confirm a clean checkout on `main` and record the currently deployed commit
-for rollback. A merge alone does not deploy.
+for rollback. Use this procedure with the timer disabled.
 
 ```bash
 cd ~/services/opendata-proxy
@@ -137,6 +184,8 @@ To revert, restore the previous manifest and rerun those two commands.
 docker compose ps
 docker logs opendata-proxy --tail 100
 docker logs opendata-proxy-tunnel --tail 100
+ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "opendata-proxy_default").IPAddress}}' opendata-proxy)
+curl -fsS --max-time 10 "http://$ip:8080/health"
 curl -fsS --max-time 10 https://opendata-proxy.kadragon.work/health
 ```
 
@@ -176,7 +225,8 @@ docker compose up -d --no-deps --force-recreate cloudflared     # tunnel.env
 
 ### Roll back
 
-Confirm the checkout is clean. Restore the saved manifest if it changed.
+Disable the timer and wait for any deployment to finish. Confirm the checkout
+is clean. Restore the saved manifest if it changed.
 Keep the current credentials. Substitute the recorded known-good SHA below.
 
 ```bash

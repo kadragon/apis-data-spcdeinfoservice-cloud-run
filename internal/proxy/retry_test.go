@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,7 +21,7 @@ func TestFetchWithRetry_Success(t *testing.T) {
 	defer upstream.Close()
 
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, upstream.URL, nil)
-	resp, err := fetchWithRetry(context.Background(), testClient(), req)
+	resp, err := fetchWithRetry(testClient(), req)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -42,19 +41,15 @@ func TestFetchWithRetry_5xxExhausted(t *testing.T) {
 	defer upstream.Close()
 
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, upstream.URL, nil)
-	_, err := fetchWithRetry(context.Background(), testClient(), req)
+	_, err := fetchWithRetry(testClient(), req)
 	if err == nil {
 		t.Fatal("expected error")
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("want 2 attempts, got %d", calls.Load())
 	}
-	var ue *UpstreamError
-	if !errors.As(err, &ue) {
-		t.Fatalf("want UpstreamError, got %T", err)
-	}
-	if ue.StatusCode != http.StatusBadGateway {
-		t.Fatalf("want 502, got %d", ue.StatusCode)
+	if err.status != http.StatusBadGateway {
+		t.Fatalf("want 502, got %d", err.status)
 	}
 }
 
@@ -67,7 +62,7 @@ func TestFetchWithRetry_4xxNoRetry(t *testing.T) {
 	defer upstream.Close()
 
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, upstream.URL, nil)
-	resp, err := fetchWithRetry(context.Background(), testClient(), req)
+	resp, err := fetchWithRetry(testClient(), req)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -89,16 +84,12 @@ func TestFetchWithRetry_NetworkErrorScrubsServiceKey(t *testing.T) {
 
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
 	client := &http.Client{Timeout: 100 * time.Millisecond}
-	_, err := fetchWithRetry(context.Background(), client, req)
+	_, err := fetchWithRetry(client, req)
 	if err == nil {
 		t.Fatal("expected network error")
 	}
-	var ue *UpstreamError
-	if !errors.As(err, &ue) {
-		t.Fatalf("want UpstreamError, got %T", err)
-	}
-	if strings.Contains(ue.Message, secret) {
-		t.Fatalf("serviceKey leaked in error message: %s", ue.Message)
+	if strings.Contains(err.message, secret) || strings.Contains(err.title, secret) {
+		t.Fatal("serviceKey leaked in error response")
 	}
 }
 
@@ -116,18 +107,14 @@ func TestFetchWithRetry_Timeout(t *testing.T) {
 	}
 
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, upstream.URL, nil)
-	_, err := fetchWithRetry(context.Background(), client, req)
+	_, err := fetchWithRetry(client, req)
 	if err == nil {
 		t.Fatal("expected timeout error")
 	}
-	var ue *UpstreamError
-	if !errors.As(err, &ue) {
-		t.Fatalf("want UpstreamError, got %T", err)
+	if err.status != http.StatusGatewayTimeout {
+		t.Fatalf("want 504, got %d", err.status)
 	}
-	if ue.StatusCode != http.StatusGatewayTimeout {
-		t.Fatalf("want 504, got %d", ue.StatusCode)
-	}
-	if !ue.IsTimeout {
-		t.Fatal("IsTimeout should be true")
+	if err.message != "Request timed out" || err.title != "Gateway Timeout" {
+		t.Fatalf("unexpected timeout response: %+v", err)
 	}
 }

@@ -2,8 +2,6 @@ package proxy
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -96,39 +94,9 @@ func proxyTarget(c *gin.Context, client *http.Client, target string) {
 	}
 	req.Header.Set("User-Agent", RandomUA())
 
-	resp, err := fetchWithRetry(c.Request.Context(), client, req)
-	if err != nil {
-		// fetchWithRetry returns the raw context error when the parent context
-		// ends during backoff. Map those explicitly instead of a generic 502.
-		if errors.Is(err, context.Canceled) {
-			c.AbortWithStatusJSON(StatusClientClosedRequest, gin.H{
-				"error":   "Client Closed Request",
-				"message": "Request canceled by client",
-			})
-			return
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			c.AbortWithStatusJSON(http.StatusGatewayTimeout, gin.H{
-				"error":   "Gateway Timeout",
-				"message": "Request timed out",
-			})
-			return
-		}
-		var ue *UpstreamError
-		if errors.As(err, &ue) {
-			errTitle := "Bad Gateway"
-			msg := "Unable to process request"
-			if ue.IsTimeout {
-				errTitle = "Gateway Timeout"
-				msg = "Request timed out"
-			}
-			c.AbortWithStatusJSON(ue.StatusCode, gin.H{"error": errTitle, "message": msg})
-			return
-		}
-		c.AbortWithStatusJSON(http.StatusBadGateway, gin.H{
-			"error":   "Bad Gateway",
-			"message": "Unable to process request",
-		})
+	resp, failure := fetchWithRetry(client, req)
+	if failure != nil {
+		c.AbortWithStatusJSON(failure.status, gin.H{"error": failure.title, "message": failure.message})
 		return
 	}
 	defer func() {
@@ -174,7 +142,7 @@ func abortBodyRead(c *gin.Context, req *http.Request, err error) {
 		panic(http.ErrAbortHandler)
 	}
 	c.Header("Content-Type", "application/json")
-	c.AbortWithStatusJSON(timeoutStatus(isTimeoutErr(err)), gin.H{"error": "Failed to read upstream response"})
+	c.AbortWithStatusJSON(gatewayFailure(err).status, gin.H{"error": "Failed to read upstream response"})
 }
 
 func containsKey(value, key string) bool {

@@ -13,9 +13,8 @@ type ServiceSpec struct {
 // HandlerParams carries the named inputs for constructing a proxy handler,
 // preventing silent swaps between same-typed positional arguments.
 type HandlerParams struct {
-	BaseURL    string
-	Path       string
-	ServiceKey string
+	BaseURL string
+	Path    string
 }
 
 // HandlerFactory constructs a gin.HandlerFunc for a proxied upstream path.
@@ -31,11 +30,11 @@ var DirectPrefixes = []string{
 	"/B553457/cultureinfo/",
 }
 
-func RegisterAll(r *gin.Engine, serviceKey string, factory HandlerFactory) {
+func RegisterAll(r *gin.Engine, factory HandlerFactory) {
 	for _, s := range all {
 		grp := r.Group(s.MountPath)
 		for _, p := range s.AllowedPaths {
-			grp.GET(p, factory(HandlerParams{BaseURL: s.BaseURL, Path: p, ServiceKey: serviceKey}))
+			grp.GET(p, factory(HandlerParams{BaseURL: s.BaseURL, Path: p}))
 		}
 	}
 }

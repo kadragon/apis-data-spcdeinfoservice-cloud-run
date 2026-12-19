@@ -3,7 +3,6 @@ package proxy
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -46,9 +45,8 @@ func TestClientHang(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "GET", "https://"+peer.Listener.Addr().String()+"/test?serviceKey=SECRET&other=PRIVATE", nil)
-	_, err := fetchWithRetry(ctx, client, req)
-	var ue *UpstreamError
-	if !errors.As(err, &ue) || ue.StatusCode != 504 {
+	_, err := fetchWithRetry(client, req)
+	if err == nil || err.status != 504 {
 		t.Fatalf("expected bounded TLS timeout, got %v", err)
 	}
 	logs := buf.String()

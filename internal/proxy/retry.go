@@ -17,17 +17,31 @@ const MaxRetries = 1
 // BackoffBaseMs is a var so tests can override it without timing flakiness.
 var BackoffBaseMs = 1000
 
-type UpstreamError struct {
-	Message    string
-	StatusCode int
-	IsTimeout  bool
+// Only fixed, client-safe failures cross the retry boundary.
+type upstreamFailure struct {
+	status  int
+	title   string
+	message string
 }
 
-func (e *UpstreamError) Error() string { return e.Message }
+var (
+	badGateway     = &upstreamFailure{http.StatusBadGateway, "Bad Gateway", "Unable to process request"}
+	gatewayTimeout = &upstreamFailure{http.StatusGatewayTimeout, "Gateway Timeout", "Request timed out"}
+	clientClosed   = &upstreamFailure{StatusClientClosedRequest, "Client Closed Request", "Request canceled by client"}
+)
+
+// Only cancellation of the inbound request counts as a client disconnect.
+func contextFailure(err error) *upstreamFailure {
+	if errors.Is(err, context.Canceled) {
+		return clientClosed
+	}
+	return gatewayTimeout
+}
 
 // fetchWithRetry retries on network errors and 5xx responses.
-func fetchWithRetry(parent context.Context, client *http.Client, baseReq *http.Request) (*http.Response, error) {
-	var lastErr error
+func fetchWithRetry(client *http.Client, baseReq *http.Request) (*http.Response, *upstreamFailure) {
+	parent := baseReq.Context()
+	var lastErr *upstreamFailure
 
 	for attempt := 0; attempt <= MaxRetries; attempt++ {
 		var phase atomic.Value
@@ -45,22 +59,13 @@ func fetchWithRetry(parent context.Context, client *http.Client, baseReq *http.R
 		case err != nil:
 			log.Warn("upstream failure", "phase", phase.Load(), "err", failureReason(err))
 			if parent.Err() != nil {
-				return nil, parent.Err()
+				return nil, contextFailure(parent.Err())
 			}
-			isTimeout := isTimeoutErr(err)
-			msg := failureReason(err)
-			if isTimeout {
-				msg = "Request timed out"
-			}
-			lastErr = &UpstreamError{
-				Message:    msg,
-				StatusCode: timeoutStatus(isTimeout),
-				IsTimeout:  isTimeout,
-			}
+			lastErr = gatewayFailure(err)
 		case resp.StatusCode >= 300 && resp.StatusCode < 400:
 			log.Warn("upstream failure", "phase", "redirect", "status", resp.StatusCode)
 			_ = resp.Body.Close()
-			return nil, &UpstreamError{Message: "Unexpected redirect", StatusCode: http.StatusBadGateway}
+			return nil, badGateway
 		case resp.StatusCode < 500:
 			if resp.StatusCode >= 400 {
 				log.Warn("upstream failure", "phase", "response", "status", resp.StatusCode)
@@ -70,10 +75,7 @@ func fetchWithRetry(parent context.Context, client *http.Client, baseReq *http.R
 			log.Warn("upstream failure", "phase", "response", "status", resp.StatusCode)
 			// Do not wait for an unbounded error body before retrying.
 			_ = resp.Body.Close()
-			lastErr = &UpstreamError{
-				Message:    fmt.Sprintf("upstream returned %d", resp.StatusCode),
-				StatusCode: http.StatusBadGateway,
-			}
+			lastErr = badGateway
 		}
 
 		if attempt < MaxRetries {
@@ -81,7 +83,7 @@ func fetchWithRetry(parent context.Context, client *http.Client, baseReq *http.R
 			select {
 			case <-time.After(backoff):
 			case <-parent.Done():
-				return nil, parent.Err()
+				return nil, contextFailure(parent.Err())
 			}
 		}
 	}
@@ -117,9 +119,9 @@ func isTimeoutErr(err error) bool {
 	return errors.As(err, &ne) && ne.Timeout()
 }
 
-func timeoutStatus(isTimeout bool) int {
-	if isTimeout {
-		return http.StatusGatewayTimeout
+func gatewayFailure(err error) *upstreamFailure {
+	if isTimeoutErr(err) {
+		return gatewayTimeout
 	}
-	return http.StatusBadGateway
+	return badGateway
 }

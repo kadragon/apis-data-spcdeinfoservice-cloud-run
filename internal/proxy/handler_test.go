@@ -116,6 +116,9 @@ func TestHandler_5xxRetryExhaustion(t *testing.T) {
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("want 502, got %d", rec.Code)
 	}
+	if got := rec.Body.String(); got != `{"error":"Bad Gateway","message":"Unable to process request"}` {
+		t.Fatalf("unexpected 502 response: %s", got)
+	}
 	if calls.Load() != 2 {
 		t.Fatalf("want 2 upstream calls, got %d", calls.Load())
 	}
@@ -167,6 +170,9 @@ func TestHandler_ContextTimeoutDuringRetry_Returns504(t *testing.T) {
 	if rec.Code != http.StatusGatewayTimeout {
 		t.Fatalf("want 504 on context deadline, got %d", rec.Code)
 	}
+	if got := rec.Body.String(); got != `{"error":"Gateway Timeout","message":"Request timed out"}` {
+		t.Fatalf("unexpected 504 response: %s", got)
+	}
 }
 
 func TestHandler_ContextCanceledDuringRetry_Returns499(t *testing.T) {
@@ -194,6 +200,9 @@ func TestHandler_ContextCanceledDuringRetry_Returns499(t *testing.T) {
 
 	if rec.Code != StatusClientClosedRequest {
 		t.Fatalf("want 499 on client cancel, got %d", rec.Code)
+	}
+	if got := rec.Body.String(); got != `{"error":"Client Closed Request","message":"Request canceled by client"}` {
+		t.Fatalf("unexpected 499 response: %s", got)
 	}
 }
 

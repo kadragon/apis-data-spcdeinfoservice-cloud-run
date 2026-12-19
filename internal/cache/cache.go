@@ -7,7 +7,6 @@ import (
 
 var _ Cache = (*InMemoryCache)(nil)
 
-// maxEntries bounds retained responses even when every request has a unique query.
 const maxEntries = 64
 
 // Cache defines the caching operations required.
@@ -127,7 +126,6 @@ func (c *InMemoryCache) evictExpired() {
 	c.evictExpiredLocked()
 }
 
-// evictExpiredLocked removes expired items; the caller must hold c.mu.
 func (c *InMemoryCache) evictExpiredLocked() {
 	now := time.Now().UnixNano()
 	for k, item := range c.items {

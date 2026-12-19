@@ -78,8 +78,6 @@ func TestInMemoryCache_ConcurrentAccess(t *testing.T) {
 	wg.Wait()
 }
 
-// fillExpired fills the cache to its cap with entries that expired in the past,
-// as if the janitor had not run yet.
 func fillExpired(c *InMemoryCache) {
 	past := time.Now().Add(-time.Second).UnixNano()
 	c.mu.Lock()

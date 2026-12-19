@@ -13,10 +13,10 @@ func stubFactory(_ HandlerParams) gin.HandlerFunc {
 	return func(c *gin.Context) { c.Status(http.StatusOK) }
 }
 
-func newTestEngine(serviceKey string) *gin.Engine {
+func newTestEngine() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	RegisterAll(r, serviceKey, stubFactory)
+	RegisterAll(r, stubFactory)
 	return r
 }
 
@@ -39,7 +39,7 @@ func TestAllowedPathCounts(t *testing.T) {
 }
 
 func TestUnknownPathReturns404(t *testing.T) {
-	r := newTestEngine("key")
+	r := newTestEngine()
 	req := httptest.NewRequestWithContext(context.Background(), "GET", "/BidPublicInfoService/nonexistent", nil)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -50,25 +50,17 @@ func TestUnknownPathReturns404(t *testing.T) {
 }
 
 func TestAllowedPathsRouted(t *testing.T) {
+	r := newTestEngine()
 	for _, spec := range all {
 		for _, p := range spec.AllowedPaths {
 			path := spec.MountPath + p
 			t.Run(path, func(t *testing.T) {
-				// We only check that gin recognizes the route (200 or any non-404 is fine;
-				// the handler will fail because the real upstream is unavailable, so we
-				// accept anything other than 404 here).
-				gin.SetMode(gin.TestMode)
-				r := gin.New()
-				// Register a stub handler so we don't hit the real upstream.
-				grp := r.Group(spec.MountPath)
-				grp.GET(p, func(c *gin.Context) { c.Status(http.StatusOK) })
-
 				req := httptest.NewRequestWithContext(context.Background(), "GET", path, nil)
 				rec := httptest.NewRecorder()
 				r.ServeHTTP(rec, req)
 
-				if rec.Code == http.StatusNotFound {
-					t.Fatalf("route %s not registered (got 404)", path)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("route %s: want 200, got %d", path, rec.Code)
 				}
 			})
 		}

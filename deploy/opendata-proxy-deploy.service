@@ -1,0 +1,10 @@
+[Unit]
+Description=Deploy the latest verified opendata-proxy release
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/services/opendata-proxy
+ExecStart=/usr/bin/python3 -B -u %h/services/opendata-proxy/auto_deploy.py
+Environment=GIT_TERMINAL_PROMPT=0
+StandardOutput=journal
+StandardError=journal

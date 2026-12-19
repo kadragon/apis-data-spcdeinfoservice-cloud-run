@@ -7,6 +7,8 @@ import (
 
 var _ Cache = (*InMemoryCache)(nil)
 
+const maxEntries = 64
+
 // Cache defines the caching operations required.
 type Cache interface {
 	Set(key string, val interface{}, ttl time.Duration)
@@ -60,9 +62,13 @@ func (c *InMemoryCache) Set(key string, val interface{}, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	// Bound retained responses even when every request has a unique query.
-	if _, exists := c.items[key]; !exists && len(c.items) >= 64 {
-		return
+	if _, exists := c.items[key]; !exists && len(c.items) >= maxEntries {
+		// Reclaim expired entries before refusing, so a full cache of stale
+		// responses does not keep sending queries upstream until the next tick.
+		c.evictExpiredLocked()
+		if len(c.items) >= maxEntries {
+			return
+		}
 	}
 	c.items[key] = cacheItem{
 		value:      val,
@@ -117,7 +123,10 @@ func (c *InMemoryCache) startJanitor() {
 func (c *InMemoryCache) evictExpired() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.evictExpiredLocked()
+}
 
+func (c *InMemoryCache) evictExpiredLocked() {
 	now := time.Now().UnixNano()
 	for k, item := range c.items {
 		if item.expiration > 0 && now > item.expiration {
